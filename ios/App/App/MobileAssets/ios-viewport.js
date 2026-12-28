@@ -23,5 +23,19 @@
   const nonceSource = document.querySelector('style[nonce],script[nonce]');
   if (nonceSource) style.nonce = nonceSource.nonce;
   style.textContent = 'html { touch-action: pan-x pan-y; } input:not([type="checkbox"]):not([type="radio"]),select,textarea { font-size: max(16px, 1em) !important; }';
+  const navigationItem = ':is(nav, [role="navigation"], aside, .sidebar, [data-sidebar]) :is(a, button, [role="tab"], [role="link"], [role="menuitem"])';
+  style.textContent += `
+    ${navigationItem}, ${navigationItem} * {
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
+      -webkit-user-drag: none;
+    }
+  `;
+  document.addEventListener('dragstart', (event) => {
+    if (event.target instanceof Element && event.target.closest(navigationItem)) {
+      event.preventDefault();
+    }
+  }, true);
   head.appendChild(style);
 })();

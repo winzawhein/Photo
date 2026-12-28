@@ -1,5 +1,19 @@
 /* Mobile corrections for the site's existing CivicTrack components. */
 @media (max-width: 760px) {
+  .photo-full-view {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100vw !important;
+    height: 100vh !important;
+    height: 100dvh !important;
+    max-width: none !important;
+    max-height: none !important;
+    margin: 0 !important;
+    translate: none !important;
+    transform: none !important;
+    box-sizing: border-box;
+  }
+
   html, body, #app { max-width: 100%; overflow-x: clip !important; }
   .main-content { min-width: 0 !important; max-width: 100%; overflow-x: hidden !important; }
   .main-content > *, .reference-admin-table { min-width: 0; max-width: 100%; box-sizing: border-box; }
@@ -19,7 +33,7 @@
   .toolbar-row, .filter-bar { min-width: 0; max-width: 100%; flex-wrap: wrap; }
   .toolbar-row > *, .filter-bar > * { min-width: 0; max-width: 100%; }
   .toolbar-row input, .filter-bar input { width: 100%; min-width: 0; }
-  [data-slot="dialog-content"]:not([data-slot="sheet-content"]), .reference-dialog, .photo-action-dialog {
+  :is([data-slot="dialog-content"], .reference-dialog, .photo-action-dialog):not(.photo-full-view):not(:has(.photo-full-view)) {
     box-sizing: border-box !important;
     width: calc(100vw - 24px) !important; max-width: calc(100vw - 24px) !important;
     min-width: 0 !important; max-height: calc(100dvh - 24px) !important;

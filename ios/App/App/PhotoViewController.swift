@@ -4,7 +4,7 @@ import Capacitor
 
 // Remote content uses its own WebView and never receives the Capacitor bridge.
 final class PhotoViewController: CAPBridgeViewController, WKNavigationDelegate, WKScriptMessageHandler {
-    private let home = URL(string: "https://antiquewhite-hornet-229089.hostingersite.com/")!
+    private let home = URL(string: "https://nptphoto.com.mm/")!
     private var site: WKWebView!
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let retry = UIButton(type: .system)
@@ -22,7 +22,7 @@ final class PhotoViewController: CAPBridgeViewController, WKNavigationDelegate, 
         config.ignoresViewportScaleLimits = false
         let controller = config.userContentController
         controller.add(WeakPhotoHandler(self), name: "photoRefresh")
-        let guardSource = "if (location.origin === 'https://antiquewhite-hornet-229089.hostingersite.com') {"
+        let guardSource = "if (location.origin === 'https://nptphoto.com.mm') {"
         let adapter = "window.PhotoRefresh = { postMessage: function(value) { window.webkit.messageHandlers.photoRefresh.postMessage(value); } };"
         controller.addUserScript(WKUserScript(source: guardSource + adapter + "}", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         for name in ["mobile-layout", "ios-viewport", "photo-zoom", "pull-refresh"] {
@@ -32,6 +32,8 @@ final class PhotoViewController: CAPBridgeViewController, WKNavigationDelegate, 
             }
         }
         site = WKWebView(frame: .zero, configuration: config)
+        // Suppress the native link preview menu on long-pressed navigation links.
+        site.allowsLinkPreview = false
         site.navigationDelegate = self
         site.allowsBackForwardNavigationGestures = true
         site.scrollView.contentInsetAdjustmentBehavior = .never
