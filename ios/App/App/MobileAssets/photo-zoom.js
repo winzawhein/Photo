@@ -1,63 +1,144 @@
 (() => {
-  // Zoom the detail image, never the surrounding app page or gallery thumbnails.
-  const selector = '.photo-full-view img.photo-full-image';
+  if (window.__nptZoom) return;
+  window.__nptZoom = true;
   const bound = new WeakSet();
-  function attach(img) {
-    if (bound.has(img)) return;
-    bound.add(img);
-    const frame = img.closest('.photo-full-view');
-    // Preserve React's DOM ownership and keep close/previous/next controls intact.
-    frame.style.setProperty('overflow', 'hidden', 'important');
-    img.style.touchAction = 'none';
-    img.style.transformOrigin = 'center center';
-    img.style.userSelect = 'none';
-    img.draggable = false;
-    let scale = 1, x = 0, y = 0, gesture = null, lastTap = 0;
-    const distance = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
-    function render() {
-
-      const maxX = img.clientWidth * (scale - 1) / 2;
-      const maxY = img.clientHeight * (scale - 1) / 2;
-      x = Math.max(-maxX, Math.min(maxX, x));
-      y = Math.max(-maxY, Math.min(maxY, y));
-      img.style.transform = `translate(${x}px,${y}px) scale(${scale})`;
-    }
-    function begin(e) {
-      if (e.target !== img) { gesture = null; return; }
-      gesture = e.touches.length === 2
-        ? { distance: distance(e.touches), scale }
-        : { startX: e.touches[0].clientX, startY: e.touches[0].clientY, x, y, moved: false };
-    }
-    frame.addEventListener('touchstart', begin, { passive: true });
-    frame.addEventListener('touchmove', e => {
-      if (!gesture) return;
-      if (e.touches.length === 2) {
-        if (!gesture.distance) begin(e);
-        if (gesture.distance > 0) scale = Math.max(1, Math.min(5, gesture.scale * distance(e.touches) / gesture.distance));
-        lastTap = 0;
-      } else if (e.touches.length === 1 && gesture.startX !== undefined) {
-        const dx = e.touches[0].clientX - gesture.startX;
-        const dy = e.touches[0].clientY - gesture.startY;
-        gesture.moved ||= Math.abs(dx) + Math.abs(dy) > 8;
-        if (scale === 1) return;
-        x = gesture.x + dx; y = gesture.y + dy;
-      } else return;
-      if (e.cancelable) e.preventDefault();
-      render();
-    }, { passive: false });
-    frame.addEventListener('touchend', e => {
-      if (e.touches.length) { begin(e); return; }
-      if (gesture && gesture.startX !== undefined && !gesture.moved) {
-        const now = Date.now();
-        if (now - lastTap < 300) { scale = scale > 1 ? 1 : 2.5; x = y = 0; render(); lastTap = 0; }
-        else lastTap = now;
+  function bindHeader(frame) {
+    const selector = '.photo-full-caption, button[data-slot="dialog-close"], :scope > button:last-child:not(.photo-full-arrow)';
+    let visible = true, hideTimer, tapTimer, start;
+    const fingers = new Set();
+    function display(show, auto = true) {
+      clearTimeout(hideTimer);
+      clearTimeout(tapTimer);
+      tapTimer = null;
+      visible = show;
+      for (const item of frame.querySelectorAll(selector)) {
+        item.style.transition = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+          ? 'none' : 'opacity 180ms ease';
+        item.style.opacity = show ? '1' : '0';
+        item.style.pointerEvents = show ? '' : 'none';
       }
-      gesture = null;
-    }, { passive: true });
-    frame.addEventListener('touchcancel', () => { gesture = null; lastTap = 0; }, { passive: true });
-    img.addEventListener('load', () => { scale = 1; x = y = 0; gesture = null; lastTap = 0; render(); });
+      if (show && auto) hideTimer = setTimeout(() => display(false), 3000);
+    }
+    // Observe the whole viewer, including its margins. Leave controls and swipes alone.
+    frame.addEventListener('pointerdown', e => {
+      if (tapTimer && visible) display(true);
+      clearTimeout(tapTimer);
+      tapTimer = null;
+      fingers.add(e.pointerId);
+      start = null;
+      if (e.target.closest('button, a, input')) {
+        display(true);
+        return;
+      }
+      if (fingers.size === 1) start = e;
+    }, true);
+    frame.addEventListener('pointermove', e => {
+      if (start && Math.hypot(e.clientX-start.clientX,e.clientY-start.clientY) >= 8) start = null;
+    }, true);
+    function end(e) {
+      if (!fingers.delete(e.pointerId)) return;
+      if (start && e.type === 'pointerup' && e.timeStamp-start.timeStamp < 300 &&
+          Math.hypot(e.clientX-start.clientX,e.clientY-start.clientY) < 8) {
+        // Wait for the zoom double-tap window to close.
+        if (visible) clearTimeout(hideTimer);
+        tapTimer = setTimeout(() => display(!visible), 320);
+      }
+      start = null;
+    }
+    for (const type of ['pointerup','pointercancel']) frame.addEventListener(type,end,true);
+    frame.addEventListener('click', e => {
+      if (e.target === frame) e.stopPropagation();
+    }, true);
+    frame.addEventListener('keydown', () => display(true, false), true);
+    display(true);
+    return display;
   }
-  function scan() { document.querySelectorAll(selector).forEach(attach); }
+  function attach(stage) {
+    if (bound.has(stage)) return;
+    bound.add(stage);
+    const header = bindHeader(stage.closest(".photo-full-view"));
+    stage.style.touchAction = 'none';
+    const points = new Map();
+    let img, scale = 1, x = 0, y = 0, pinch, tap, previous;
+    const active = () => stage.querySelector('.photo-full-slide:not([aria-hidden="true"]) img.photo-full-image');
+    function draw() {
+      const w = stage.clientWidth, h = stage.clientHeight;
+      const fit = Math.min(w / img.naturalWidth, h / img.naturalHeight);
+      const limit = (v, range) => Math.sign(v) * Math.min(Math.abs(v), Math.max(0, range / 2));
+      x = limit(x, img.naturalWidth * fit * scale - w);
+      y = limit(y, img.naturalHeight * fit * scale - h);
+      img.style.transform = scale === 1 ? '' : 'translate(' + x + 'px,' + y + 'px) scale(' + scale + ')';
+    }
+    function reset() {
+      if (img) img.style.transform = '';
+      img = null;
+      scale = 1; x = y = 0;
+      tap = previous = pinch = null;
+      points.clear();
+    }
+    const distance = (a,b) => Math.hypot(a.x-b.x,a.y-b.y);
+    function center() {
+      const [a,b] = points.values();
+      return {x:(a.x+b.x)/2, y:(a.y+b.y)/2, d:Math.max(1,distance(a,b))};
+    }
+    function zoom(start, target, next) {
+      scale = Math.min(5, Math.max(1, next));
+      x = target.x - (start.x-start.tx)*scale/start.scale;
+      y = target.y - (start.y-start.ty)*scale/start.scale;
+      draw();
+    }
+    function pointer(e) {
+      if (e.pointerType !== 'touch') return;
+      const id = e.pointerId;
+      if (e.type !== 'pointerdown' && !points.has(id)) return;
+      const rect = stage.getBoundingClientRect();
+      const p = {x:e.clientX-rect.left-rect.width/2, y:e.clientY-rect.top-rect.height/2};
+      if (e.type === 'pointerdown') {
+        const current = active();
+        if (current !== img) reset();
+        if (!current?.naturalWidth) return;
+        img = current;
+        points.set(id,p);
+        stage.setPointerCapture(id);
+        tap = points.size === 1 ? {...p,time:e.timeStamp} : null;
+        if (points.size === 2) {
+          previous = null;
+          pinch = {...center(),tx:x,ty:y,scale};
+        }
+        // Let the gallery register both fingers to cancel its pending swipe.
+        if (scale > 1) e.stopPropagation();
+      } else if (e.type === 'pointermove') {
+        const old = points.get(id);
+        points.set(id,p);
+        if (tap && distance(p,tap)>10) tap = previous = null;
+        if (points.size === 1 && scale === 1) return;
+        e.stopPropagation();
+        if (points.size === 2 && pinch) {
+          const mid = center();
+          zoom(pinch,mid,pinch.scale*mid.d/pinch.d);
+        } else if (points.size === 1) {
+          x += p.x-old.x; y += p.y-old.y; draw();
+        }
+      } else {
+        points.delete(id);
+        if (e.type === 'pointerup' && tap && e.timeStamp-tap.time<300 && distance(p,tap)<10) {
+          if (previous && e.timeStamp-previous.time<320 && distance(previous,p)<32) {
+            header(false);
+            zoom({...p,tx:x,ty:y,scale},p,scale>1?1:2.5);
+            previous = null;
+          } else previous = {...p,time:e.timeStamp};
+        } else previous = null;
+        tap = pinch = null;
+        if (scale < 1.04 && scale !== 1) { scale=1; draw(); }
+      }
+    }
+    for (const type of ['pointerdown','pointermove','pointerup','pointercancel','lostpointercapture'])
+      stage.addEventListener(type,pointer,true);
+    new MutationObserver(() => { if (img && img !== active()) reset(); })
+      .observe(stage,{subtree:true,childList:true,attributes:true,attributeFilter:['aria-hidden']});
+    new ResizeObserver(() => { if (img && scale > 1) draw(); }).observe(stage);
+  }
+  function scan() { document.querySelectorAll('.photo-full-view .photo-full-stage').forEach(attach); }
   scan();
-  new MutationObserver(scan).observe(document.documentElement, { childList: true, subtree: true });
+  new MutationObserver(scan).observe(document.documentElement,{childList:true,subtree:true});
 })();

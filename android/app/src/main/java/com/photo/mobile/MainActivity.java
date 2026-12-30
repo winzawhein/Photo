@@ -1,5 +1,10 @@
 package com.photo.mobile;
 
+import android.animation.ObjectAnimator;
+import android.animation.PropertyValuesHolder;
+import android.animation.ValueAnimator;
+import android.view.Gravity;
+import androidx.core.splashscreen.SplashScreen;
 import android.annotation.SuppressLint;
 import android.Manifest;
 import android.content.pm.PackageManager;
@@ -190,7 +195,44 @@ public class MainActivity extends BridgeActivity {
         try { startActivity(new Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)); }
         catch (android.content.ActivityNotFoundException e) { Toast.makeText(this, "No app can open this link", Toast.LENGTH_SHORT).show(); }
     }
+    private FrameLayout startupCover;
+    private ObjectAnimator startupPulse;
+    private final Runnable startupTimeout = this::dismissStartup;
+
+    private void showStartup(FrameLayout host) {
+        startupCover = new FrameLayout(this);
+        startupCover.setBackgroundColor(Color.WHITE);
+        startupCover.setClickable(true);
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.mipmap.ic_launcher_foreground);
+        // Match the system splash icon canvas, including its built-in padding.
+        startupCover.addView(logo, new FrameLayout.LayoutParams(dp(288), dp(288), Gravity.CENTER));
+        host.addView(startupCover, new FrameLayout.LayoutParams(-1, -1));
+        startupPulse = ObjectAnimator.ofPropertyValuesHolder(logo,
+            PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.055f),
+            PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.055f));
+        startupPulse.setDuration(750);
+        startupPulse.setRepeatMode(ValueAnimator.REVERSE);
+        startupPulse.setRepeatCount(ValueAnimator.INFINITE);
+        startupPulse.start();
+        // Never block navigation indefinitely on slow subresources.
+        refreshHandler.postDelayed(startupTimeout, 30000);
+    }
+
+    private void dismissStartup() {
+        if (startupCover == null) return;
+        refreshHandler.removeCallbacks(startupTimeout);
+        startupPulse.cancel();
+        startupPulse = null;
+        FrameLayout cover = startupCover;
+        startupCover = null;
+        cover.animate().alpha(0f).setDuration(180).withEndAction(() -> {
+            if (cover.getParent() instanceof FrameLayout) ((FrameLayout) cover.getParent()).removeView(cover);
+        }).start();
+    }
+
     private void showError() {
+        dismissStartup();
         failed = true; pageLoading = false; finishRefresh(); progress.setVisibility(View.GONE); site.setVisibility(View.GONE);
         error.setVisibility(View.VISIBLE); refresh.setRefreshing(false); refresh.setEnabled(false);
     }
@@ -199,6 +241,7 @@ public class MainActivity extends BridgeActivity {
     }
     @SuppressLint("SetJavaScriptEnabled")
     @Override public void onCreate(Bundle saved) {
+        SplashScreen.installSplashScreen(this);
         super.onCreate(saved);
         LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.rgb(248,249,252));
@@ -223,10 +266,13 @@ public class MainActivity extends BridgeActivity {
             while ((count = script.read(buffer)) != -1) bytes.write(buffer, 0, count);
             pullRefreshScript = bytes.toString(StandardCharsets.UTF_8.name());
         } catch (java.io.IOException e) { throw new IllegalStateException("Missing pull-refresh asset", e); }
-        try (java.io.InputStream script = getAssets().open("mobile-layout.js")) {
+        try (java.io.InputStream script = getAssets().open("mobile-layout.js");
+             java.io.InputStream zoom = getAssets().open("photo-zoom.js")) {
             java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
             byte[] buffer = new byte[4096]; int count;
             while ((count = script.read(buffer)) != -1) bytes.write(buffer, 0, count);
+            bytes.write(10);
+            while ((count = zoom.read(buffer)) != -1) bytes.write(buffer, 0, count);
             mobileLayoutScript = bytes.toString(StandardCharsets.UTF_8.name());
         } catch (java.io.IOException e) { throw new IllegalStateException("Missing mobile layout asset", e); }
         refreshBridgeAvailable = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER);
@@ -243,7 +289,10 @@ public class MainActivity extends BridgeActivity {
         message.setTextSize(18); message.setGravity(17); error.addView(message);
         error.addView(button("Try again", () -> load(retryUrl))); error.setVisibility(View.GONE);
         content.addView(error, new FrameLayout.LayoutParams(-1,-1));
-        setContentView(root);
+        FrameLayout host = new FrameLayout(this);
+        host.addView(root, new FrameLayout.LayoutParams(-1, -1));
+        if (saved == null) showStartup(host);
+        setContentView(host);
         WindowInsetsControllerCompat systemBars = new WindowInsetsControllerCompat(getWindow(),root);
         systemBars.setAppearanceLightStatusBars(true);
         systemBars.setAppearanceLightNavigationBars(true);
@@ -263,6 +312,7 @@ public class MainActivity extends BridgeActivity {
                 progress.setVisibility(View.VISIBLE);
             }
             @Override public void onPageFinished(WebView v,String url) {
+                dismissStartup();
                 pageLoading=false; progress.setVisibility(View.GONE); finishRefresh(); installPullRefresh(); CookieManager.getInstance().flush();
             }
             @Override public void onPageCommitVisible(WebView v,String url) { finishRefresh(); installPullRefresh(); }
@@ -325,5 +375,5 @@ public class MainActivity extends BridgeActivity {
     @Override public void onSaveInstanceState(Bundle state) { site.saveState(state); super.onSaveInstanceState(state); }
     @Override public void onPause() { if(site!=null) { site.onPause(); CookieManager.getInstance().flush(); } super.onPause(); }
     @Override public void onResume() { super.onResume(); if(site!=null) site.onResume(); }
-    @Override public void onDestroy() { finishLocationRequest(false); refreshHandler.removeCallbacksAndMessages(null); finishUpload(null); if(site!=null) site.destroy(); super.onDestroy(); }
+    @Override public void onDestroy() { if (startupPulse != null) startupPulse.cancel(); finishLocationRequest(false); refreshHandler.removeCallbacksAndMessages(null); finishUpload(null); if(site!=null) site.destroy(); super.onDestroy(); }
 }

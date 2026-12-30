@@ -2,6 +2,6 @@
 <resources>
     <string name="app_name">NPT VISUAL</string>
     <string name="title_activity_main">NPT VISUAL</string>
-    <string name="package_name">com.photo.mobile</string>
-    <string name="custom_url_scheme">com.photo.mobile</string>
+    <string name="package_name">com.nptphoto.app</string>
+    <string name="custom_url_scheme">com.nptphoto.app</string>
 </resources>

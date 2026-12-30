@@ -8,6 +8,7 @@ final class PhotoViewController: CAPBridgeViewController, WKNavigationDelegate, 
     private var site: WKWebView!
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let retry = UIButton(type: .system)
+    private var startupCover: UIView?
     private var timeout: DispatchWorkItem?
 
     override func viewDidLoad() {
@@ -48,6 +49,33 @@ final class PhotoViewController: CAPBridgeViewController, WKNavigationDelegate, 
             site.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
             site.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)
         ])
+        // Keep the launch artwork visible while the first remote page loads.
+        let cover = UIView(frame: view.bounds)
+        cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        cover.backgroundColor = .white
+        let logo = UIImageView(image: UIImage(named: "NPTStartup.png") ?? UIImage(named: "NPTLaunchLogo"))
+        logo.contentMode = .scaleAspectFit
+        logo.translatesAutoresizingMaskIntoConstraints = false
+        if !UIAccessibility.isReduceMotionEnabled {
+            // Match the static launch frame, then gently pulse while the site loads.
+            let pulse = CABasicAnimation(keyPath: "transform.scale")
+            pulse.fromValue = 1.0
+            pulse.toValue = 1.055
+            pulse.duration = 0.75
+            pulse.autoreverses = true
+            pulse.repeatCount = .infinity
+            pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            logo.layer.add(pulse, forKey: "startupPulse")
+        }
+        cover.addSubview(logo)
+        view.addSubview(cover)
+        startupCover = cover
+        NSLayoutConstraint.activate([
+            logo.centerXAnchor.constraint(equalTo: cover.centerXAnchor),
+            logo.centerYAnchor.constraint(equalTo: cover.centerYAnchor),
+            logo.widthAnchor.constraint(equalToConstant: 160),
+            logo.heightAnchor.constraint(equalToConstant: 160)
+        ])
         spinner.translatesAutoresizingMaskIntoConstraints = false
         spinner.hidesWhenStopped = true
         spinner.color = .systemTeal
@@ -70,6 +98,14 @@ final class PhotoViewController: CAPBridgeViewController, WKNavigationDelegate, 
         site.load(URLRequest(url: home))
     }
 
+    private func dismissStartup() {
+        guard let cover = startupCover else { return }
+        startupCover = nil
+        UIView.animate(withDuration: 0.18, animations: { cover.alpha = 0 }) { _ in
+            cover.removeFromSuperview()
+        }
+    }
+
     @objc private func reloadPage() {
         retry.isHidden = true
         if site.url == nil { site.load(URLRequest(url: home)) } else { site.reload() }
@@ -78,6 +114,7 @@ final class PhotoViewController: CAPBridgeViewController, WKNavigationDelegate, 
     private func finishLoading() {
         timeout?.cancel()
         timeout = nil
+        dismissStartup()
         spinner.stopAnimating()
         site.evaluateJavaScript("window.__photoPullRefresh?.reset()", completionHandler: nil)
     }
@@ -93,7 +130,7 @@ final class PhotoViewController: CAPBridgeViewController, WKNavigationDelegate, 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         timeout?.cancel()
         retry.isHidden = true
-        spinner.startAnimating()
+        if startupCover == nil { spinner.startAnimating() }
         let work = DispatchWorkItem { [weak self] in
             guard let self = self else { return }
             self.site.stopLoading()
