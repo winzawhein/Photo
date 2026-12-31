@@ -25,6 +25,7 @@ import androidx.webkit.WebViewFeature;
 import java.util.Collections;
 import java.nio.charset.StandardCharsets;
 import android.view.View;
+import android.view.WindowManager;
 import android.webkit.*;
 import android.widget.*;
 import androidx.activity.OnBackPressedCallback;
@@ -38,7 +39,7 @@ import com.getcapacitor.BridgeActivity;
 
 /** Capacitor host with an isolated remote WebView: website scripts have only an origin-restricted refresh message channel. */
 public class MainActivity extends BridgeActivity {
-    private static final String HOME = "https://antiquewhite-hornet-229089.hostingersite.com/";
+    private static final String HOME = "https://nptphoto.com.mm/";
     private WebView site;
     private ProgressBar progress;
     private LinearLayout error;
@@ -245,9 +246,36 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(saved);
         LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.rgb(248,249,252));
-        ViewCompat.setOnApplyWindowInsetsListener(root, (v,insets) -> {
-            androidx.core.graphics.Insets i = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.ime());
-            v.setPadding(i.left, i.top, i.right, i.bottom); return insets;
+        // Let Android resize normally. Edge-to-edge windows may still overlap
+        // the keyboard; apply only the portion not already removed by the OS.
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        final int[] position = new int[2];
+        final int[] barBottom = {0};
+        final android.graphics.Rect visible = new android.graphics.Rect();
+        ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
+            androidx.core.graphics.Insets bars = insets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            barBottom[0] = bars.bottom;
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            return WindowInsetsCompat.CONSUMED;
+        });
+        root.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+            WindowInsetsCompat windowInsets = ViewCompat.getRootWindowInsets(root);
+            if (windowInsets == null || root.getHeight() == 0) return;
+            int bottom = 0;
+            int ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime()).bottom;
+            if (ime > 0) {
+                root.getWindowVisibleDisplayFrame(visible);
+                root.getLocationOnScreen(position);
+                if (!visible.isEmpty()) {
+                    int overlap = position[1] + root.getHeight() - visible.bottom;
+                    bottom = Math.max(0, Math.min(ime, overlap));
+                }
+            }
+            int padding = Math.max(barBottom[0], bottom);
+            if (root.getPaddingBottom() != padding) {
+                root.setPadding(root.getPaddingLeft(), root.getPaddingTop(), root.getPaddingRight(), padding);
+            }
         });
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         root.addView(progress, new LinearLayout.LayoutParams(-1, dp(3)));
@@ -267,12 +295,15 @@ public class MainActivity extends BridgeActivity {
             pullRefreshScript = bytes.toString(StandardCharsets.UTF_8.name());
         } catch (java.io.IOException e) { throw new IllegalStateException("Missing pull-refresh asset", e); }
         try (java.io.InputStream script = getAssets().open("mobile-layout.js");
-             java.io.InputStream zoom = getAssets().open("photo-zoom.js")) {
+             java.io.InputStream zoom = getAssets().open("photo-zoom.js");
+             java.io.InputStream glass = getAssets().open("android-glass.js")) {
             java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
             byte[] buffer = new byte[4096]; int count;
             while ((count = script.read(buffer)) != -1) bytes.write(buffer, 0, count);
             bytes.write(10);
             while ((count = zoom.read(buffer)) != -1) bytes.write(buffer, 0, count);
+            bytes.write(10);
+            while ((count = glass.read(buffer)) != -1) bytes.write(buffer, 0, count);
             mobileLayoutScript = bytes.toString(StandardCharsets.UTF_8.name());
         } catch (java.io.IOException e) { throw new IllegalStateException("Missing mobile layout asset", e); }
         refreshBridgeAvailable = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER);
@@ -368,7 +399,20 @@ public class MainActivity extends BridgeActivity {
             else Toast.makeText(this,"This download needs the website in your browser",Toast.LENGTH_LONG).show();
         });
         getOnBackPressedDispatcher().addCallback(this,new OnBackPressedCallback(true) {
-            @Override public void handleOnBackPressed() { if(site.canGoBack()) { error.setVisibility(View.GONE);site.setVisibility(View.VISIBLE);refresh.setEnabled(true);site.goBack(); } else new AlertDialog.Builder(MainActivity.this).setTitle("Close Photo?").setNegativeButton("Stay",null).setPositiveButton("Close",(d,w)->finish()).show(); }
+            @Override public void handleOnBackPressed() {
+                site.evaluateJavascript("Boolean(window.__nptBack && window.__nptBack())", handled -> {
+                    if ("true".equals(handled) || isFinishing() || isDestroyed()) return;
+                    if (site.canGoBack()) {
+                        error.setVisibility(View.GONE);
+                        site.setVisibility(View.VISIBLE);
+                        refresh.setEnabled(true);
+                        site.goBack();
+                    } else {
+                        new AlertDialog.Builder(MainActivity.this).setTitle("Close NPT VISUAL?")
+                            .setNegativeButton("Stay", null).setPositiveButton("Close", (d,w) -> finish()).show();
+                    }
+                });
+            }
         });
         if(saved == null || site.restoreState(saved)==null) load(HOME); else installPullRefresh();
     }
